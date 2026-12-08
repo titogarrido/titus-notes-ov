@@ -1,6 +1,6 @@
 [package]
 name = "titus-notes"
-version = "2.8.0"
+version = "2.8.1"
 description = "Titus Notes"
 authors = ["Tito Garrido"]
 edition = "2021"
