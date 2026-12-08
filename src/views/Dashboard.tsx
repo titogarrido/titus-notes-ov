@@ -119,7 +119,8 @@ export const Dashboard: React.FC = () => {
     if (h < 18) return "Boa tarde";
     return "Boa noite";
   })();
-  const greeting = `${greetingPrefix}, Tito.`;
+  const profileName = db.profile?.name?.trim();
+  const greeting = profileName ? `${greetingPrefix}, ${profileName}.` : `${greetingPrefix}.`;
 
   // ----- métricas de header -----
   const dow = today.getDay();
