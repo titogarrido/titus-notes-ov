@@ -22,6 +22,9 @@ dist-ssr
 secrets.json
 credentials.json
 *-credentials.json
+.local-signing/
+.local-signing.*/
+*.p12
 
 # Editor directories and files
 .vscode/*

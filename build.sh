@@ -21,6 +21,7 @@ Options:
 Signing (optional, picked up from environment if set):
   TAURI_SIGNING_PRIVATE_KEY            base64 minisign private key
   TAURI_SIGNING_PRIVATE_KEY_PASSWORD   password for the key (empty allowed)
+  APPLE_SIGNING_IDENTITY              persistent macOS code-signing identity
 
 Examples:
   $0                       # native build, signed if env keys present
@@ -91,6 +92,16 @@ elif [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
 else
   echo "    signing: DISABLED -- no key in env and $DEFAULT_KEY not found"
   echo "             updater artifacts will fail to sign; build will error."
+fi
+
+# Updater signatures do not establish the identity used by macOS permissions.
+if [ "$(uname -s)" = "Darwin" ] && ! $DEBUG; then
+  if [ -n "${APPLE_SIGNING_IDENTITY:-}" ] && [ "$APPLE_SIGNING_IDENTITY" != "-" ]; then
+    echo "    macOS code signing: persistent identity configured"
+  else
+    echo "    macOS code signing: no persistent identity configured"
+    echo "    Recording permissions may need reauthorization after updates; see README."
+  fi
 fi
 
 # --- Clean ----------------------------------------------------------------

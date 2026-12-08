@@ -146,6 +146,40 @@ builda no runner **macOS 26**, assina e publica o `.dmg` + artefatos do updater
 git tag v0.11.2 && git push origin v0.11.2
 ```
 
+### Preservar permissões de gravação entre atualizações
+
+O macOS vincula as autorizações à identidade de assinatura do executável. A
+assinatura **minisign do updater** verifica o download, mas não fornece essa
+identidade. Builds com assinatura **ad hoc** mudam de identidade a cada versão.
+
+Para uso pessoal, sem conta Apple Developer, é possível reutilizar um certificado
+autoassinado. Isso não fornece notarização nem remove os avisos do Gatekeeper.
+A Apple descreve essa identidade no [guia de assinatura de código](https://developer.apple.com/library/archive/documentation/Security/Conceptual/CodeSigningGuide/Procedures/Procedures.html).
+
+1. Execute **uma única vez** `bash scripts/create-macos-signing.sh`.
+2. Guarde um backup seguro de `.local-signing/`, que é ignorado pelo Git.
+3. Nos secrets do repositório no GitHub, cadastre:
+   - `MACOS_SIGNING_CERTIFICATE`: conteúdo de `.local-signing/certificate.base64`.
+   - `MACOS_SIGNING_PASSWORD`: conteúdo de `.local-signing/password.txt`.
+4. O workflow importa o mesmo certificado em cada release, assina o app e remove
+   o chaveiro temporário do runner ao terminar. Não gere outro certificado a cada
+   build. Sem os secrets, o workflow mantém o build atual e emite um aviso.
+
+Para builds locais, importe o mesmo `.local-signing/certificate.p12` no Acesso às
+Chaves usando a senha gerada. Habilite confiança apenas para assinatura de código
+nesse certificado e execute:
+
+```bash
+APPLE_SIGNING_IDENTITY="Titus Notes Personal Signing" ./build.sh
+```
+
+Na migração do app antigo para o certificado persistente, pode ser necessário
+remover a autorização antiga e autorizar novamente uma vez. Valide a captura do
+microfone e do áudio do sistema antes e depois de uma atualização entre duas
+versões assinadas pelo mesmo certificado. Builds ad hoc/de desenvolvimento com o
+mesmo identificador podem voltar a invalidar o vínculo; use o app instalado para
+essa verificação. O sistema ainda pode solicitar consentimento por outras razões.
+
 ## 📁 Estrutura do projeto
 
 ```

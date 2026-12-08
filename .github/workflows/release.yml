@@ -39,6 +39,41 @@ jobs:
       - name: Install JS deps
         run: npm ci
 
+      # Reuse one self-signed certificate for personal builds, without an Apple
+      # Developer subscription. The identity must remain the same across releases.
+      - name: Import persistent macOS signing identity
+        env:
+          MACOS_SIGNING_CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
+          MACOS_SIGNING_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$MACOS_SIGNING_CERTIFICATE" ] && [ -z "$MACOS_SIGNING_PASSWORD" ]; then
+            echo "::warning::No persistent macOS certificate configured; permissions may be lost after updates."
+            exit 0
+          fi
+          : "${MACOS_SIGNING_CERTIFICATE:?Configure MACOS_SIGNING_CERTIFICATE}"
+          : "${MACOS_SIGNING_PASSWORD:?Configure MACOS_SIGNING_PASSWORD}"
+          umask 077
+          SIGNING_DIR="$RUNNER_TEMP/titus-signing"
+          mkdir -p "$SIGNING_DIR"
+          printf '%s' "$MACOS_SIGNING_CERTIFICATE" | base64 --decode > "$SIGNING_DIR/certificate.p12"
+          openssl pkcs12 -in "$SIGNING_DIR/certificate.p12" -clcerts -nokeys \
+            -passin env:MACOS_SIGNING_PASSWORD -out "$SIGNING_DIR/certificate.pem"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$KEYCHAIN_PASSWORD"
+          KEYCHAIN_PATH="$SIGNING_DIR/build.keychain-db"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$SIGNING_DIR/certificate.p12" -k "$KEYCHAIN_PATH" \
+            -P "$MACOS_SIGNING_PASSWORD" -T /usr/bin/codesign
+          # Code signing trust only, in this disposable runner's user domain.
+          security add-trusted-cert -r trustRoot -p codeSign -k "$KEYCHAIN_PATH" "$SIGNING_DIR/certificate.pem"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          SIGNING_IDENTITY="$(openssl x509 -in "$SIGNING_DIR/certificate.pem" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':')"
+          echo "APPLE_SIGNING_IDENTITY=$SIGNING_IDENTITY" >> "$GITHUB_ENV"
+
       - name: Build & release with tauri-action
         uses: tauri-apps/tauri-action@v0
         env:
@@ -58,3 +93,15 @@ jobs:
           includeUpdaterJson: true
           updaterJsonPreferNsis: false
           args: --target aarch64-apple-darwin --verbose
+
+      - name: Remove temporary macOS signing identity
+        if: always()
+        run: |
+          SIGNING_DIR="$RUNNER_TEMP/titus-signing"
+          if [ -f "$SIGNING_DIR/certificate.pem" ]; then
+            security remove-trusted-cert "$SIGNING_DIR/certificate.pem" || true
+          fi
+          if [ -f "$SIGNING_DIR/build.keychain-db" ]; then
+            security delete-keychain "$SIGNING_DIR/build.keychain-db" || true
+          fi
+          rm -rf "$SIGNING_DIR"
