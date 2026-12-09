@@ -28,8 +28,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { save as dialogSave, open as dialogOpen } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir, openUrl } from "@tauri-apps/plugin-opener";
-import { check as checkUpdate, Update } from "@tauri-apps/plugin-updater";
-import { relaunch } from "@tauri-apps/plugin-process";
+import { useAppUpdates } from "../context/UpdateContext";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { toDateOnly } from "../lib/dates";
 import {
@@ -87,7 +86,6 @@ export const SettingsView: React.FC = () => {
     deleteTemplate,
     setHyprnotePath,
     reloadDb,
-    prepareToExit,
     updateProfile,
     updateS3Schedule,
     updateS3Retention,
@@ -933,64 +931,7 @@ export const SettingsView: React.FC = () => {
     getVersion().then(setAppVersion).catch(() => {});
   }, []);
 
-  const [updateStatus, setUpdateStatus] = useState<
-    | { kind: "idle" }
-    | { kind: "checking" }
-    | { kind: "uptodate" }
-    | { kind: "available"; version: string; notes?: string; pending: Update }
-    | { kind: "downloading"; progress: number; total: number; version: string }
-    | { kind: "ready"; version: string }
-    | { kind: "error"; message: string }
-  >({ kind: "idle" });
-
-  const handleCheckUpdate = async () => {
-    setUpdateStatus({ kind: "checking" });
-    try {
-      const update = await checkUpdate();
-      if (!update) {
-        setUpdateStatus({ kind: "uptodate" });
-        return;
-      }
-      setUpdateStatus({
-        kind: "available",
-        version: update.version,
-        notes: update.body,
-        pending: update,
-      });
-    } catch (e: any) {
-      setUpdateStatus({ kind: "error", message: e?.message || String(e) });
-    }
-  };
-
-  const handleInstallUpdate = async () => {
-    if (updateStatus.kind !== "available") return;
-    const update = updateStatus.pending;
-    let received = 0;
-    let total = 0;
-    setUpdateStatus({ kind: "downloading", progress: 0, total: 0, version: update.version });
-    try {
-      await update.downloadAndInstall((evt) => {
-        if (evt.event === "Started") {
-          total = evt.data.contentLength || 0;
-          setUpdateStatus({ kind: "downloading", progress: 0, total, version: update.version });
-        } else if (evt.event === "Progress") {
-          received += evt.data.chunkLength;
-          setUpdateStatus({
-            kind: "downloading",
-            progress: received,
-            total,
-            version: update.version,
-          });
-        } else if (evt.event === "Finished") {
-          setUpdateStatus({ kind: "ready", version: update.version });
-        }
-      });
-      await prepareToExit();
-      await relaunch();
-    } catch (e: any) {
-      setUpdateStatus({ kind: "error", message: e?.message || String(e) });
-    }
-  };
+  const { updateStatus, checkForUpdates: handleCheckUpdate, installUpdate: handleInstallUpdate } = useAppUpdates();
 
   const handleConfirmResetRoot = async () => {
     setResetRootConfirmOpen(false);
@@ -2556,14 +2497,14 @@ export const SettingsView: React.FC = () => {
             <span>Atualizações</span>
           </h2>
           <p style={{ fontSize: "12px", color: "var(--color-text-muted)", marginTop: 0, marginBottom: "14px" }}>
-            Verifique se há uma nova versão publicada no GitHub Releases.
+            O app verifica automaticamente uma vez por dia enquanto estiver aberto e avisa quando há uma nova versão. Você também pode verificar agora.
           </p>
 
           <div className="settings-row">
             <div className="settings-text-block">
               <span className="settings-title">Versão atual: {appVersion || "—"}</span>
               <span className="settings-desc">
-                {updateStatus.kind === "idle" && "Clique para verificar."}
+                {updateStatus.kind === "idle" && "Verificação automática diária ativada."}
                 {updateStatus.kind === "checking" && "Verificando..."}
                 {updateStatus.kind === "uptodate" && "Você está com a versão mais recente."}
                 {updateStatus.kind === "available" && `Nova versão disponível: ${updateStatus.version}`}

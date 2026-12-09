@@ -42,6 +42,7 @@ jobs:
       # Reuse one self-signed certificate for personal builds, without an Apple
       # Developer subscription. The identity must remain the same across releases.
       - name: Import persistent macOS signing identity
+        timeout-minutes: 3
         env:
           MACOS_SIGNING_CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
           MACOS_SIGNING_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
@@ -67,11 +68,20 @@ jobs:
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security import "$SIGNING_DIR/certificate.p12" -k "$KEYCHAIN_PATH" \
             -P "$MACOS_SIGNING_PASSWORD" -T /usr/bin/codesign
-          # Code signing trust only, in this disposable runner's user domain.
-          security add-trusted-cert -r trustRoot -p codeSign -k "$KEYCHAIN_PATH" "$SIGNING_DIR/certificate.pem"
+          # User-domain trust waits for SecurityAgent UI, which CI cannot answer.
+          # Use admin-domain trust as root on this disposable runner. -n makes
+          # sudo fail immediately if passwordless access is unavailable.
+          echo "Configuring non-interactive code-signing trust"
+          sudo -n security add-trusted-cert -d -r trustRoot -p codeSign -k "$KEYCHAIN_PATH" "$SIGNING_DIR/certificate.pem"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
           SIGNING_IDENTITY="$(openssl x509 -in "$SIGNING_DIR/certificate.pem" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':')"
+          # Catch keychain/ACL prompts before starting the expensive app build.
+          echo "Verifying access to the signing key"
+          cp /usr/bin/true "$SIGNING_DIR/signing-probe"
+          codesign --force --sign "$SIGNING_IDENTITY" --keychain "$KEYCHAIN_PATH" \
+            --timestamp=none "$SIGNING_DIR/signing-probe"
+          codesign --verify --strict "$SIGNING_DIR/signing-probe"
           echo "APPLE_SIGNING_IDENTITY=$SIGNING_IDENTITY" >> "$GITHUB_ENV"
 
       - name: Build & release with tauri-action
@@ -96,10 +106,11 @@ jobs:
 
       - name: Remove temporary macOS signing identity
         if: always()
+        timeout-minutes: 2
         run: |
           SIGNING_DIR="$RUNNER_TEMP/titus-signing"
           if [ -f "$SIGNING_DIR/certificate.pem" ]; then
-            security remove-trusted-cert "$SIGNING_DIR/certificate.pem" || true
+            sudo -n security remove-trusted-cert -d "$SIGNING_DIR/certificate.pem" || true
           fi
           if [ -f "$SIGNING_DIR/build.keychain-db" ]; then
             security delete-keychain "$SIGNING_DIR/build.keychain-db" || true

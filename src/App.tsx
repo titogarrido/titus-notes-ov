@@ -1,6 +1,8 @@
 import React from "react";
 import { Mic, X } from "lucide-react";
 import { AppProvider, useApp } from "./context/AppContext";
+import { UpdateProvider } from "./context/UpdateContext";
+import { UpdateNotice } from "./components/UpdateNotice";
 import { Sidebar } from "./components/Sidebar";
 import { SearchModal } from "./components/SearchModal";
 import { Dashboard } from "./views/Dashboard";
@@ -153,6 +155,7 @@ const MainLayout: React.FC = () => {
 
       {/* Main content wrapper */}
       <main className="main-content">
+        <UpdateNotice />
         {saveStatus.kind === "error" &&
           (currentView !== "notas" || !db.notes.some((note) => note.id === selectedEntityId)) && (
             <div className="save-failure-notice" role="alert">
@@ -177,7 +180,9 @@ const MainLayout: React.FC = () => {
 function App() {
   return (
     <AppProvider>
-      <MainLayout />
+      <UpdateProvider>
+        <MainLayout />
+      </UpdateProvider>
     </AppProvider>
   );
 }

@@ -165,6 +165,11 @@ A Apple descreve essa identidade no [guia de assinatura de código](https://deve
    o chaveiro temporário do runner ao terminar. Não gere outro certificado a cada
    build. Sem os secrets, o workflow mantém o build atual e emite um aviso.
 
+No runner descartável do GitHub, a confiança para assinatura usa o domínio
+administrativo com `sudo -n`, sem confirmação gráfica. O workflow verifica uma
+assinatura antes de compilar o app e limita a importação a 3 minutos e a limpeza
+a 2 minutos para evitar esperas indefinidas por autenticação do macOS.
+
 Para builds locais, importe o mesmo `.local-signing/certificate.p12` no Acesso às
 Chaves usando a senha gerada. Habilite confiança apenas para assinatura de código
 nesse certificado e execute:
