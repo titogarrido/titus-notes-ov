@@ -162,13 +162,15 @@ A Apple descreve essa identidade no [guia de assinatura de código](https://deve
    - `MACOS_SIGNING_CERTIFICATE`: conteúdo de `.local-signing/certificate.base64`.
    - `MACOS_SIGNING_PASSWORD`: conteúdo de `.local-signing/password.txt`.
 4. O workflow importa o mesmo certificado em cada release, assina o app e remove
-   o chaveiro temporário do runner ao terminar. Não gere outro certificado a cada
+   os arquivos privados temporários do runner ao terminar. Não gere outro certificado a cada
    build. Sem os secrets, o workflow mantém o build atual e emite um aviso.
 
 No runner descartável do GitHub, a confiança para assinatura usa o domínio
 administrativo com `sudo -n`, sem confirmação gráfica. O workflow verifica uma
-assinatura antes de compilar o app e limita a importação a 3 minutos e a limpeza
-a 2 minutos para evitar esperas indefinidas por autenticação do macOS.
+assinatura antes de compilar o app e limita a importação a 3 minutos. A limpeza
+apaga diretamente os arquivos temporários, sem chamar os comandos `security`
+que podem aguardar autenticação gráfica. O estado de confiança do certificado
+público desaparece quando a VM do runner é descartada pelo GitHub.
 
 Para builds locais, importe o mesmo `.local-signing/certificate.p12` no Acesso às
 Chaves usando a senha gerada. Habilite confiança apenas para assinatura de código

@@ -104,15 +104,14 @@ jobs:
           updaterJsonPreferNsis: false
           args: --target aarch64-apple-darwin --verbose
 
-      - name: Remove temporary macOS signing identity
+      - name: Remove temporary macOS signing files
         if: always()
-        timeout-minutes: 2
+        timeout-minutes: 1
         run: |
+          set -euo pipefail
           SIGNING_DIR="$RUNNER_TEMP/titus-signing"
-          if [ -f "$SIGNING_DIR/certificate.pem" ]; then
-            sudo -n security remove-trusted-cert -d "$SIGNING_DIR/certificate.pem" || true
-          fi
-          if [ -f "$SIGNING_DIR/build.keychain-db" ]; then
-            security delete-keychain "$SIGNING_DIR/build.keychain-db" || true
-          fi
-          rm -rf "$SIGNING_DIR"
+          # security remove-trusted-cert/delete-keychain can wait for macOS UI
+          # even under sudo. Remove the private keychain files directly instead.
+          # This GitHub-hosted VM is disposable; its public certificate trust
+          # settings and keychain service state disappear with the runner.
+          rm -rf -- "$SIGNING_DIR"
