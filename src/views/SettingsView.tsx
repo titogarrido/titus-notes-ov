@@ -45,6 +45,7 @@ import {
   AudioCleanupResult,
   TranscriptionModelStatus,
 } from "../types";
+import { AppleModelStatus, SpeechSettings } from "../components/AppleSettings";
 import { pingProvider } from "../lib/ai";
 import { DEFAULT_PROMPTS, PROMPT_META, PromptKind } from "../lib/prompts";
 import {
@@ -143,6 +144,7 @@ export const SettingsView: React.FC = () => {
   const [openaiBaseUrl, setOpenaiBaseUrl] = useState(settings.openaiBaseUrl || "");
   const [codexModel, setCodexModel] = useState(settings.codexModel || "");
   const [codexReasoningEffort, setCodexReasoningEffort] = useState(settings.codexReasoningEffort || "");
+  const [appleSummaries, setAppleSummaries] = useState(!!settings.appleSummaries);
   const [language, setLanguage] = useState(settings.language || "pt-BR");
   // Prompts: o textarea mostra o prompt efetivo (override salvo ou o padrão).
   const [promptSummary, setPromptSummary] = useState(settings.prompts?.summary || DEFAULT_PROMPTS.summary);
@@ -161,6 +163,7 @@ export const SettingsView: React.FC = () => {
     setOpenaiBaseUrl(settings.openaiBaseUrl || "");
     setCodexModel(settings.codexModel || "");
     setCodexReasoningEffort(settings.codexReasoningEffort || "");
+    setAppleSummaries(!!settings.appleSummaries);
     setLanguage(settings.language || "pt-BR");
     setPromptSummary(settings.prompts?.summary || DEFAULT_PROMPTS.summary);
     setPromptActionItems(settings.prompts?.actionItems || DEFAULT_PROMPTS.actionItems);
@@ -254,6 +257,7 @@ export const SettingsView: React.FC = () => {
     codexModel: provider === "codex" ? selectedCodexModel : explicitCodexModel,
     codexReasoningEffort: (provider === "codex" ? selectedCodexEffort : codexReasoningEffort) || undefined,
     language,
+    appleSummaries,
     prompts: {
       // Só persiste quando difere do padrão; igual ao padrão = usa o embutido.
       summary: promptSummary.trim() && promptSummary !== DEFAULT_PROMPTS.summary ? promptSummary : undefined,
@@ -1149,7 +1153,7 @@ export const SettingsView: React.FC = () => {
             <span>Configuração de AIs</span>
           </h2>
           <p style={{ fontSize: "12px", color: "var(--color-text-muted)", marginTop: 0, marginBottom: "14px" }}>
-            Escolha o provedor de IA usado para gerar sumários, itens de ação e o chat das notas.
+            Escolha o provedor padrão para chat, itens de ação, perfis e sumários. Você pode escolher outro modelo para os sumários abaixo.
           </p>
 
           {/* Seletor de provedor */}
@@ -1385,6 +1389,16 @@ export const SettingsView: React.FC = () => {
             </datalist>
           )}
 
+          <label className="settings-title" style={{ display: "grid", gap: 4, marginTop: 12, maxWidth: 360 }}>
+            Sumários de notas e projetos
+            <select className="form-select" value={appleSummaries ? "apple" : "default"}
+              onChange={e => setAppleSummaries(e.target.value === "apple")}>
+              <option value="default">Usar o provedor padrão</option>
+              <option value="apple">Apple Intelligence (local, macOS 26+)</option>
+            </select>
+          </label>
+          {appleSummaries && <AppleModelStatus language={language} />}
+
           {/* Idioma das gerações (compartilhado) */}
           <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px", color: "var(--color-text-muted)", marginTop: "12px", maxWidth: 360 }}>
             Idioma das gerações
@@ -1548,13 +1562,9 @@ export const SettingsView: React.FC = () => {
         <div id="section-transcription" className="settings-card">
           <h2 className="section-title" style={{ fontSize: "15px", marginBottom: "12px" }}>
             <Captions size={16} />
-            <span>Transcrição local · Parakeet v3</span>
+            <span>Transcrição local</span>
           </h2>
-          <p style={{ fontSize: "12px", color: "var(--color-text-muted)", marginTop: 0, marginBottom: "14px" }}>
-            Transcreve as gravações de reunião 100% offline usando o modelo{" "}
-            <strong>NVIDIA Parakeet TDT 0.6b v3</strong> (multilíngue, inclui português). O botão
-            de transcrever fica na aba <strong>Transcrição</strong> das notas com áudio anexado.
-          </p>
+          <SpeechSettings />
 
           {/* Modo de transcrição: lote (pós) x ao vivo */}
           <div style={{ marginBottom: "16px" }}>
@@ -1591,14 +1601,14 @@ export const SettingsView: React.FC = () => {
             </div>
             <p style={{ fontSize: "11px", color: "var(--color-text-muted)", margin: "6px 0 0 0" }}>
               {db.transcriptionMode === "realtime"
-                ? "Ao vivo transcreve o áudio mixado em janelas durante a reunião — exige o modelo baixado (abaixo) e usa mais CPU/RAM. Menos preciso que o lote (que separa sua voz da dos outros); para a versão mais fiel, use o lote."
+                ? "Acompanhe a fala na aba Transcrição durante a gravação. Com áudio do sistema, as falas aparecem como Você e Outros."
                 : "No lote, ao parar a gravação você transcreve pela aba Transcrição — com microfone e áudio do sistema separados e rótulo (Você)/(Outros)."}
             </p>
           </div>
 
           <div className="settings-row">
             <div className="settings-text-block">
-              <span className="settings-title">Modelo de reconhecimento de voz</span>
+              <span className="settings-title">Modelo Parakeet v3</span>
               <span className="settings-desc">
                 {trModel?.ready
                   ? `Baixado · ${(trModel.bytesOnDisk / 1024 / 1024).toFixed(0)} MB em disco`

@@ -1,3 +1,4 @@
+mod apple;
 mod codex_auth;
 mod diarizer;
 mod voice_identity;
@@ -85,6 +86,8 @@ pub struct AIProjectSummary {
     pub content: String,
     pub generated_at: String,
     pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
     #[serde(default)]
     pub source_note_count: u32,
     #[serde(default)]
@@ -104,6 +107,8 @@ pub struct Summary {
     pub content: String,
     pub generated_at: String,
     pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -197,6 +202,8 @@ pub struct AiSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub apple_summaries: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub openai_api_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub openai_model: Option<String>,
@@ -250,6 +257,8 @@ pub struct Database {
     /// "batch" (padrão/vazio) ou "realtime" — transcrição ao vivo durante a gravação.
     #[serde(default)]
     pub transcription_mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apple_speech_locale: Option<String>,
     #[serde(default)]
     pub s3_schedule: String,
     #[serde(default)]
@@ -384,6 +393,7 @@ fn get_initial_database() -> Database {
         hyprnote_path: String::new(),
         profile: None,
         transcription_mode: String::new(),
+        apple_speech_locale: None,
         s3_schedule: String::new(),
         s3_last_backup_at: String::new(),
         s3_retention: 0,
@@ -1507,6 +1517,7 @@ pub fn run() {
             recorder::cancel_recording,
             recorder::recording_status,
             recorder::set_microphone_muted,
+            apple::apple_service,
             transcriber::transcription_model_status,
             transcriber::download_transcription_model,
             transcriber::cancel_transcription_model_download,
@@ -1573,9 +1584,13 @@ mod tests {
 
         let legacy: Database = serde_json::from_value(input.clone()).unwrap();
         assert_eq!(legacy.settings.provider, None);
+        assert_eq!(legacy.settings.apple_summaries, None);
+        assert_eq!(legacy.apple_speech_locale, None);
         write_json_atomically(&path, &legacy).unwrap();
 
+        input["appleSpeechLocale"] = json!("pt-BR");
         input["settings"] = json!({
+            "appleSummaries": true,
             "url": "http://localhost:11434",
             "model": "llama3.2",
             "language": "pt-BR",
@@ -1590,6 +1605,7 @@ mod tests {
         let saved: Database = serde_json::from_value(input.clone()).unwrap();
         write_json_atomically(&path, &saved).unwrap();
         let reopened: Database = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(reopened.apple_speech_locale.as_deref(), Some("pt-BR"));
         assert_eq!(
             serde_json::to_value(reopened.settings).unwrap(),
             input["settings"]

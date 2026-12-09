@@ -24,6 +24,7 @@ import { buildImportReport, ImportReport } from "../lib/hyprnoteImport";
 import { loadAutoStopSecs } from "../lib/recorderPrefs";
 import { toDateOnly } from "../lib/dates";
 import { RecordingAttachment, RecordingStatus } from "../lib/recording";
+import { LiveTranscript } from "../lib/liveTranscript";
 import { approveActionItems } from "../lib/actionItems";
 
 export interface MeetingPrompt {
@@ -172,6 +173,8 @@ interface AppContextType {
   updateSettings: (s: OllamaSettings) => Promise<void>;
   updateTranscriptionMode: (mode: string) => Promise<void>;
   liveTranscribingNoteId: string | null;
+  livePreview: Record<string, string> | null;
+  liveError: { noteId: string; message: string } | null;
   addTemplate: (t: Omit<SummaryTemplate, "id">) => Promise<string>;
   updateTemplate: (t: SummaryTemplate) => Promise<void>;
   deleteTemplate: (id: string) => Promise<void>;
@@ -222,6 +225,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [pendingNoteTab, setPendingNoteTab] = useState<string | null>(null);
   const [pendingNoteQuery, setPendingNoteQuery] = useState<string | null>(null);
   // Id da nota sendo transcrita ao vivo (null = nenhuma).
+  const [livePreview, setLivePreview] = useState<Record<string, string> | null>(null);
+  const [liveError, setLiveError] = useState<{ noteId: string; message: string } | null>(null);
   const [liveTranscribingNoteId, setLiveNoteId] = useState<string | null>(null);
   const [dataRoot, setDataRootState] = useState<DataRootInfo | null>(null);
 
@@ -526,6 +531,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         systemAudio: true,
         stopOnMeetingEnd: true,
         live: db.transcriptionMode === "realtime",
+        appleSpeechLocale: db.appleSpeechLocale,
       });
     } catch (err) {
       console.error("Falha ao iniciar a gravação da reunião:", err);
@@ -696,47 +702,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return h > 0 ? `${h}:${p(m)}:${p(s)}` : `${m}:${p(s)}`;
     };
 
-    track(
-      listen<{ noteId: string }>("transcription-live-started", (e) =>
-        setLiveNoteId(e.payload.noteId),
-      ),
-    );
-    track(
-      listen<{ noteId: string; text: string; start: number; speaker?: string | null }>(
-        "transcription-live",
-        async (e) => {
-          const { noteId, text, start, speaker } = e.payload;
-          // Rótulo de quem falou (Você/Outros) quando a gravação tem áudio do
-          // sistema — mesmo formato do transcript por canais do batch.
-          const line = speaker
-            ? `[${fmtTs(start)}] (${speaker}) ${text}`
-            : `[${fmtTs(start)}] ${text}`;
-          await saveDatabase((prev) => ({
-            ...prev,
-            notes: prev.notes.map((n) =>
-              n.id === noteId
-                ? {
-                    ...n,
-                    transcript: n.transcript ? `${n.transcript}\n\n${line}` : line,
-                    updatedAt: new Date().toISOString(),
-                  }
-                : n,
-            ),
-          }));
-        },
-      ),
-    );
-    track(
-      listen<{ noteId: string }>("transcription-live-finished", () =>
-        setLiveNoteId(null),
-      ),
-    );
-    track(
-      listen<{ noteId: string; message: string }>("transcription-live-error", (e) => {
-        console.error("Transcrição ao vivo falhou:", e.payload.message);
-        setLiveNoteId(null);
-      }),
-    );
+    // The two Apple analyzers can finalize turns in different orders. Only
+    // reorder the suffix belonging to this recording, preserving existing notes.
+    const sessions = new Map<string, LiveTranscript>();
+    let current: string | undefined;
+    type Live = { noteId: string; session?: string };
+    track(listen<Live>("transcription-live-started", ({ payload: { noteId, session } }) => {
+      flushNoteEdits();
+      current = session ?? noteId;
+      if (session) sessions.set(session, new LiveTranscript());
+      setLivePreview(session ? {} : null);
+      setLiveError(null);
+      setLiveNoteId(noteId);
+    }));
+    track(listen<Live & { text: string; start: number; speaker?: string | null; partial?: boolean }>(
+      "transcription-live", ({ payload: { noteId, session, text, start, speaker, partial } }) => {
+        const line = `[${fmtTs(start)}] ${speaker ? `(${speaker}) ` : ""}${text}`;
+        if (session && session === current) {
+          setLivePreview(prev => ({ ...prev, [speaker || "mic"]: partial && text ? line : "" }));
+        }
+        if (partial || !text.trim()) return;
+        const turns = session ? sessions.get(session) : undefined;
+        void saveDatabase(prev => ({
+          ...prev,
+          notes: prev.notes.map(n => {
+            if (n.id !== noteId) return n;
+            const transcript = turns
+              ? turns.append(n.transcript || "", start, line)
+              : [n.transcript, line].filter(Boolean).join("\n\n");
+            return { ...n, transcript, updatedAt: new Date().toISOString() };
+          }),
+        }));
+      },
+    ));
+    const finish = ({ noteId, session }: Live) => {
+      if (session) sessions.delete(session);
+      if (current && current !== (session ?? noteId)) return;
+      current = undefined;
+      setLivePreview(null);
+      setLiveNoteId(null);
+    };
+    track(listen<Live>("transcription-live-finished", e => finish(e.payload)));
+    track(listen<Live & { message: string }>("transcription-live-error", e => {
+      finish(e.payload);
+      setLiveError(e.payload);
+    }));
 
     return () => {
       disposed = true;
@@ -1380,6 +1390,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateSettings,
         updateTranscriptionMode,
         liveTranscribingNoteId,
+        livePreview,
+        liveError,
         addTemplate,
         updateTemplate,
         deleteTemplate,

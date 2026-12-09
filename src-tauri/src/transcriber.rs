@@ -1,4 +1,4 @@
-// Transcrição local on-demand com Parakeet TDT 0.6b v3 (ONNX, int8).
+// Transcrição local com Parakeet TDT 0.6b v3 (ONNX, int8) ou Apple Speech.
 //
 // O modelo (~670 MB) é baixado sob demanda do HuggingFace para
 // <app_data>/models/parakeet-tdt-0.6b-v3-int8/ e carregado a cada
@@ -303,6 +303,7 @@ pub fn transcribe_audio(
     state: State<'_, TranscriberState>,
     note_id: String,
     filename: String,
+    apple_speech_locale: Option<String>,
 ) -> Result<(), String> {
     if !crate::is_safe_filename(&filename) {
         return Err("Invalid filename".to_string());
@@ -311,8 +312,7 @@ pub fn transcribe_audio(
         return Err("Finalize a gravação antes de processar o áudio.".to_string());
     }
 
-    let status = model_status_internal(&app, &state)?;
-    if !status.ready {
+    if apple_speech_locale.is_none() && !model_status_internal(&app, &state)?.ready {
         return Err(
             "Modelo de transcrição não baixado. Baixe-o em Configurações → Transcrição local."
                 .to_string(),
@@ -340,15 +340,13 @@ pub fn transcribe_audio(
     }
     state.cancel.store(false, Ordering::SeqCst);
 
-    let model_dir = PathBuf::from(&status.model_dir);
-
     std::thread::Builder::new()
         .name("transcriber".to_string())
         .spawn(move || {
             let result = {
                 // O estado gerenciado vive pelo app inteiro — recupera via handle.
                 let state = app.state::<TranscriberState>();
-                run_transcription(&app, &state, &model_dir, &note_id, &filename)
+                run_transcription(&app, &state, apple_speech_locale.as_deref(), &note_id, &filename)
             };
 
             if let Ok(mut active) = app.state::<TranscriberState>().active.lock() {
@@ -390,7 +388,7 @@ pub fn transcribe_audio(
 fn run_transcription(
     app: &AppHandle,
     state: &TranscriberState,
-    model_dir: &PathBuf,
+    locale: Option<&str>,
     note_id: &str,
     filename: &str,
 ) -> Result<(String, Option<String>), String> {
@@ -403,7 +401,7 @@ fn run_transcription(
     let sys_path = audio_dir.join(&sys_name);
     if mic_name != filename && mic_path.exists() && sys_path.exists() {
         return run_channel_transcription(
-            app, state, model_dir, note_id, filename, &mic_path, &sys_path,
+            app, state, locale, note_id, filename, &mic_path, &sys_path,
         );
     }
 
@@ -428,7 +426,19 @@ fn run_transcription(
     let total_secs = samples.len() as f32 / SAMPLE_RATE as f32;
     update_progress(app, state, note_id, filename, "transcribing", 0.0, total_secs);
 
-    let mut model = ParakeetModel::load(model_dir, &Quantization::Int8)
+    if let Some(locale) = locale {
+        let segments = crate::apple::batch(
+            app, locale, &samples,
+            || state.cancel.load(Ordering::SeqCst),
+            |secs| update_progress(app, state, note_id, filename, "transcribing", secs, total_secs),
+        )?;
+        if segments.is_empty() {
+            return Err("Apple Speech não identificou fala no áudio.".into());
+        }
+        return Ok((format_segments(&segments), None));
+    }
+    let model_dir = get_model_dir(app)?;
+    let mut model = ParakeetModel::load(&model_dir, &Quantization::Int8)
         .map_err(|e| format!("Falha ao carregar o modelo: {}", e))?;
 
     let text = transcribe_samples_chunked(&mut model, &samples, |processed_secs| {
@@ -449,7 +459,7 @@ fn run_transcription(
 fn run_channel_transcription(
     app: &AppHandle,
     state: &TranscriberState,
-    model_dir: &PathBuf,
+    locale: Option<&str>,
     note_id: &str,
     filename: &str,
     mic_path: &PathBuf,
@@ -481,56 +491,30 @@ fn run_channel_transcription(
     let total_secs = mic_secs + sys_secs;
     update_progress(app, state, note_id, filename, "transcribing", 0.0, total_secs);
 
-    let mut model = ParakeetModel::load(model_dir, &Quantization::Int8)
-        .map_err(|e| format!("Falha ao carregar o modelo: {}", e))?;
-
-    // Canal do microfone (Você).
-    let mic_segs = transcribe_samples_segments(
-        &mut model,
-        &mic_samples,
-        CHANNEL_CHUNK_SECS,
-        |processed_secs| {
-            if state.cancel.load(Ordering::SeqCst) {
-                return false;
-            }
-            update_progress(app, state, note_id, filename, "transcribing", processed_secs, total_secs);
-            true
-        },
-    )?;
-
-    // Canal do sistema (Outros) — continua a barra de onde o microfone parou.
-    let sys_segs = transcribe_samples_segments(
-        &mut model,
-        &sys_samples,
-        CHANNEL_CHUNK_SECS,
-        |processed_secs| {
-            if state.cancel.load(Ordering::SeqCst) {
-                return false;
-            }
-            update_progress(
-                app,
-                state,
-                note_id,
-                filename,
-                "transcribing",
-                mic_secs + processed_secs,
-                total_secs,
-            );
-            true
-        },
-    )?;
-
-    let merged = merge_labeled(&mic_segs, "Você", &sys_segs, "Outros");
-    let self_text = mic_segs
-        .iter()
-        .map(|(t, s)| format!("[{}] {}", format_timestamp(*t), s))
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let self_text = if self_text.trim().is_empty() {
-        None
+    let cancelled = || state.cancel.load(Ordering::SeqCst);
+    let report = |secs| update_progress(app, state, note_id, filename, "transcribing", secs, total_secs);
+    let (mic_segs, sys_segs) = if let Some(locale) = locale {
+        let mic = crate::apple::batch(app, locale, &mic_samples, cancelled, report)?;
+        let sys = crate::apple::batch(app, locale, &sys_samples, cancelled, |s| report(mic_secs + s))?;
+        if mic.is_empty() && sys.is_empty() {
+            return Err("Apple Speech não identificou fala no áudio.".into());
+        }
+        (mic, sys)
     } else {
-        Some(self_text)
+        let mut model = ParakeetModel::load(&get_model_dir(app)?, &Quantization::Int8)
+            .map_err(|e| format!("Falha ao carregar o modelo: {}", e))?;
+        let mut channel = |samples: &[f32], offset: f32| {
+            transcribe_samples_segments(&mut model, samples, CHANNEL_CHUNK_SECS, |s| {
+                report(offset + s);
+                !cancelled()
+            })
+        };
+        (channel(&mic_samples, 0.)?, channel(&sys_samples, mic_secs)?)
     };
+    let merged = merge_labeled(&mic_segs, "Você", &sys_segs, "Outros");
+    let self_text = format_segments(&mic_segs);
+    // Some, mesmo vazio, sinaliza que os dois canais foram processados.
+    let self_text = Some(self_text);
 
     // Sucesso: os sidecars já cumpriram o papel — apaga para não dobrar o disco.
     let _ = fs::remove_file(mic_path);
@@ -617,11 +601,14 @@ pub fn transcribe_samples_chunked(
     on_progress: impl FnMut(f32) -> bool,
 ) -> Result<String, String> {
     let segments = transcribe_samples_segments(model, samples, CHUNK_SECS, on_progress)?;
-    Ok(segments
-        .into_iter()
-        .map(|(t, s)| format!("[{}] {}", format_timestamp(t), s))
+    Ok(format_segments(&segments))
+}
+
+fn format_segments(segments: &[(f32, String)]) -> String {
+    segments.iter()
+        .map(|(t, s)| format!("[{}] {}", format_timestamp(*t), s))
         .collect::<Vec<_>>()
-        .join("\n\n"))
+        .join("\n\n")
 }
 
 /// Remove do começo de `next` as palavras que repetem o fim de `prev` — limpa a
@@ -707,7 +694,7 @@ const LIVE_SPLIT_SEARCH_SECS: f32 = 1.5;
 /// silêncio/ruído: avança o relógio do canal sem chamar o modelo.
 const LIVE_SPEECH_RMS: f32 = 0.006;
 
-enum LiveMsg {
+pub(crate) enum LiveMsg {
     /// Lote do microfone (Você), mono 16 kHz.
     Mic(Vec<f32>),
     /// Lote do áudio do sistema (Outros), mono 16 kHz.
@@ -768,7 +755,24 @@ pub fn spawn_live_session(
     app: &AppHandle,
     note_id: String,
     labeled: bool,
+    apple_speech_locale: Option<String>,
 ) -> Result<LiveHandle, String> {
+    if let Some(locale) = apple_speech_locale {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let app = app.clone();
+        std::thread::Builder::new().name("apple-live".into()).spawn(move || {
+            let session = uuid::Uuid::new_v4().to_string();
+            let note = serde_json::json!({"noteId": note_id, "session":session});
+            let _ = app.emit("transcription-live-started", &note);
+            match crate::apple::live(&app, &note_id, &session, &locale, labeled, rx) {
+                Ok(()) => { let _ = app.emit("transcription-live-finished", &note); }
+                Err(message) => {
+                    let _ = app.emit("transcription-live-error", serde_json::json!({"noteId":note_id, "session":session, "message":message}));
+                }
+            }
+        }).map_err(|e| e.to_string())?;
+        return Ok(LiveHandle { tx });
+    }
     let status = {
         let state = app.state::<TranscriberState>();
         model_status_internal(app, &state)?

@@ -15,6 +15,17 @@ fn main() {
         println!("cargo:rerun-if-changed=diarization");
         let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap();
         let swift_arch = if arch == "aarch64" { "arm64" } else { &arch };
+        println!("cargo:rerun-if-changed=apple/Main.swift");
+        let apple = std::process::Command::new("xcrun")
+            .args(["swiftc", "-O", "-parse-as-library", "-target"])
+            .arg(format!("{swift_arch}-apple-macosx15.0"))
+            .arg("-module-cache-path")
+            .arg(out.join("swift-module-cache"))
+            .args(["apple/Main.swift", "-o"])
+            .arg(out.join("titus-apple"))
+            .status()
+            .expect("Swift compiler required for Apple Speech and Foundation Models");
+        assert!(apple.success(), "Could not compile Apple services helper");
         let mut sources = std::fs::read_dir(source_dir.join("vendor"))
             .unwrap()
             .map(|entry| entry.unwrap().path())

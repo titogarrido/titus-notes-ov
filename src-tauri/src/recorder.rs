@@ -117,6 +117,7 @@ pub fn start_recording(
     system_audio: Option<bool>,
     stop_on_meeting_end: Option<bool>,
     live: Option<bool>,
+    apple_speech_locale: Option<String>,
 ) -> Result<RecordingStatus, String> {
     let mut guard = state
         .0
@@ -165,6 +166,7 @@ pub fn start_recording(
             auto_stop,
             want_system_audio,
             live,
+            apple_speech_locale,
             ready_tx,
         });
         if let Err(e) = &result {
@@ -613,6 +615,7 @@ struct RecordingJob {
     auto_stop: Option<Duration>,
     want_system_audio: bool,
     live: bool,
+    apple_speech_locale: Option<String>,
     ready_tx: mpsc::SyncSender<Result<StartInfo, String>>,
 }
 
@@ -696,11 +699,14 @@ fn run_recording(job: RecordingJob) -> Result<(), String> {
 
     // Sessão de transcrição ao vivo (opcional): encaminha os DOIS canais (mic e
     // sistema) separados conforme grava, para rotular "Você"/"Outros" igual ao
-    // batch. `labeled` só quando há áudio do sistema. Sem o modelo baixado, cai
-    // silenciosamente para batch.
+    // batch. `labeled` só quando há áudio do sistema. Falhas na transcrição preservam a gravação.
     let mut live_handle: Option<crate::transcriber::LiveHandle> = if job.live {
-        crate::transcriber::spawn_live_session(&job.app, job.note_id.clone(), has_system_audio)
-            .ok()
+        crate::transcriber::spawn_live_session(&job.app, job.note_id.clone(), has_system_audio, job.apple_speech_locale.clone())
+            .map_err(|message| {
+                let _ = job.app.emit("transcription-live-error", serde_json::json!({
+                    "noteId": job.note_id, "message": message
+                }));
+            }).ok()
     } else {
         None
     };

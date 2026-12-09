@@ -1,6 +1,8 @@
 // Camada agnóstica de provedor: despacha geração/chat/itens de ação/teste para
 // Ollama, OpenAI ou Codex conforme `settings.provider`. Os pontos de uso do app
 // importam daqui em vez de falar diretamente com um provedor específico.
+import { invoke } from "@tauri-apps/api/core";
+import { localSummary } from "./appleSummary";
 import { OllamaSettings, AiProvider } from "../types";
 import {
   generateSummaryWithOllama,
@@ -20,7 +22,8 @@ export function aiProvider(settings: OllamaSettings): AiProvider {
 }
 
 /** Rótulos amigáveis dos provedores, para labels/mensagens. */
-export const PROVIDER_LABELS: Record<AiProvider, string> = {
+export const PROVIDER_LABELS: Record<AiProvider | "apple", string> = {
+  apple: "Apple Intelligence",
   ollama: "Ollama",
   openai: "OpenAI",
   codex: "Codex (ChatGPT)",
@@ -41,6 +44,24 @@ export function activeModel(settings: OllamaSettings): string {
 /** Rótulo curto do provedor+modelo ativos, ex.: "OpenAI · gpt-4o-mini". */
 export function activeAiLabel(settings: OllamaSettings): string {
   return `${PROVIDER_LABELS[aiProvider(settings)]} · ${activeModel(settings)}`;
+}
+
+export function summaryIdentity(settings: OllamaSettings) {
+  return settings.appleSummaries
+    ? { provider: "apple" as const, model: "Modelo local" }
+    : { provider: aiProvider(settings), model: activeModel(settings) };
+}
+
+export function summaryLabel(settings: OllamaSettings) {
+  return settings.appleSummaries ? "Apple Intelligence · local" : activeAiLabel(settings);
+}
+
+export function generateDocumentSummary(
+  settings: OllamaSettings, fields: string[], render: (fields: string[]) => string,
+): Promise<string> {
+  if (!settings.appleSummaries) return generateSummary(settings, render(fields));
+  return localSummary(fields, render, (prompt, compress) =>
+    invoke("apple_service", { operation: compress ? "compress" : "summary", locale: settings.language || "pt-BR", prompt }));
 }
 
 export function generateSummary(

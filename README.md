@@ -17,8 +17,28 @@ Seus dados ficam no seu Mac; os recursos de rede são opcionais e explícitos.
 
 Titus Notes é um app desktop (Tauri 2 + React) para quem vive de reuniões. Você grava o
 áudio do encontro (microfone **e** áudio do sistema), transcreve localmente, gera resumos
-com IA local (Ollama) e mantém tudo conectado a projetos, pessoas e tarefas — sem login e
-sem servidor.
+com IA e mantém tudo conectado a projetos, pessoas e tarefas. Com os modelos locais,
+você pode trabalhar sem login e sem servidor.
+
+## Recursos nativos da Apple
+
+No macOS 26 ou posterior, você pode usar os dois recursos de forma independente.
+
+1. Em **Configurações → Transcrição local**, escolha **Apple Speech**, selecione o idioma
+   falado e baixe o idioma se necessário. Selecione **Ao vivo** para acompanhar a reunião
+   ou **Pós-processada** para transcrever um arquivo na aba Transcrição.
+   Durante a gravação, a fala em andamento pode mudar. Só os trechos confirmados são
+   salvos, em ordem de tempo. Com áudio do sistema, os canais recebem os rótulos
+   **Você** e **Outros**. A identificação individual de vozes ainda requer Parakeet e Nemotron.
+2. Em **Configurações → Configuração de AIs → Sumários de notas e projetos**, escolha
+   **Apple Intelligence** e clique em **Salvar**. Ative o Apple Intelligence nos Ajustes
+   do Sistema em um Mac compatível. O Titus usa o modelo local e os templates da nota.
+   Para fontes longas, resume trechos e consolida o resultado. Confira nomes e prazos.
+   Chat, perfis e itens de ação continuam usando o provedor padrão.
+
+O macOS gerencia os downloads dos modelos. O processamento Apple dessas duas etapas
+fica no Mac. Se um recurso estiver indisponível, o Titus informa o erro e você pode
+selecionar outro provedor. As instalações existentes mantêm suas escolhas.
 
 ## ✨ Funcionalidades
 
@@ -49,7 +69,7 @@ sem servidor.
   ou vincular pessoas cadastradas. “Sou eu” identifica suas falas para os itens de ação.
   Requer download único de ~102 MB e o modelo Parakeet para o texto.
 
-### 🤖 IA local (Ollama)
+### 🤖 Inteligência artificial
 - Resumos de notas e projetos com **templates** personalizáveis
 - **Itens de ação**: extrai os próximos passos da reunião (anotações + transcrição +
   sumários) e cria **tarefas** já vinculadas ao projeto, responsável e vencimento
@@ -58,7 +78,7 @@ sem servidor.
   "deixa comigo" dito por você vira tarefa sua com certeza. Filtro **"Somente meus"** no painel
 - Chat contextual sobre uma nota ou um projeto
 - Perfis de pessoas gerados por IA
-- Tudo roda na sua máquina via Ollama (modelo e idioma configuráveis — PT/EN/ES/FR)
+- Provedor padrão configurável entre Ollama, OpenAI e Codex. Apple Intelligence é opcional para sumários.
 
 ### 👥 Pessoas e organograma
 - Cadastro de perfis com avatar, cargo, departamento, empresa e contato
@@ -91,9 +111,9 @@ Por padrão tudo é local. Os únicos acessos de rede são **opcionais e explíc
 
 | Recurso | Quando acessa a rede |
 |---|---|
-| Transcrição | Download único do modelo Parakeet (HuggingFace) |
+| Transcrição | Download do Parakeet (HuggingFace) ou dos idiomas do Apple Speech pelo macOS |
 | Diarização | Download único do modelo Nemotron 3 Core ML (HuggingFace) |
-| IA / resumos | Servidor Ollama local (`localhost`) que você controla |
+| IA / resumos | Apple Intelligence local após instalação pelo macOS, servidor Ollama configurado ou serviços externos se você escolher OpenAI ou Codex |
 | Backup S3 | Apenas se você configurar credenciais |
 | Atualizações | Verificação no GitHub Releases |
 

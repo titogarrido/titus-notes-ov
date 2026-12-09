@@ -201,6 +201,7 @@ const TranscribeControl: React.FC<{
   onTranscript: (text: string) => void;
   onBeforeProcess?: () => Promise<void>;
 }> = ({ noteId, audioFile, hasTranscript, onTranscript, onBeforeProcess }) => {
+  const { db: { appleSpeechLocale } } = useApp();
   const [model, setModel] = useState<TranscriptionModelStatus | null>(null);
   const [job, setJob] = useState<ActiveTranscription | null>(null);
   const [download, setDownload] = useState<ModelDownloadProgress | null>(null);
@@ -299,7 +300,7 @@ const TranscribeControl: React.FC<{
     });
     try {
       await onBeforeProcess?.();
-      await invoke("transcribe_audio", { noteId, filename: audioFile });
+      await invoke("transcribe_audio", { noteId, filename: audioFile, appleSpeechLocale });
     } catch (e: any) {
       setError(String(e?.message || e));
       setJob(null);
@@ -397,7 +398,7 @@ const TranscribeControl: React.FC<{
           <span style={{ fontSize: "12px", color: "var(--color-text-muted)" }}>
             Há uma transcrição em andamento em outra nota — aguarde para transcrever aqui.
           </span>
-        ) : download ? (
+        ) : !appleSpeechLocale && download ? (
           <>
             <span style={{ fontSize: "12px", fontWeight: 600 }}>
               Baixando modelo… {formatMB(download.overallDownloaded)}
@@ -432,7 +433,7 @@ const TranscribeControl: React.FC<{
               <X size={12} /> Cancelar
             </button>
           </>
-        ) : model && !model.ready ? (
+        ) : !appleSpeechLocale && model && !model.ready ? (
           <>
             <span style={{ fontSize: "12px", color: "var(--color-text-muted)", flex: 1 }}>
               A transcrição roda 100% local com o modelo {MODEL_LABEL}.
@@ -449,7 +450,7 @@ const TranscribeControl: React.FC<{
         ) : (
           <>
             <span style={{ fontSize: "12px", color: "var(--color-text-muted)", flex: 1 }}>
-              Gera a transcrição localmente a partir do áudio anexado (Parakeet v3).
+              Gera a transcrição localmente a partir do áudio anexado ({appleSpeechLocale ? `Apple Speech · ${appleSpeechLocale}` : "Parakeet v3"}).
             </span>
             {confirmReplace ? (
               <button
@@ -464,7 +465,7 @@ const TranscribeControl: React.FC<{
               <button
                 type="button"
                 className="recorder-btn recorder-btn-record"
-                disabled={busy || !model}
+                disabled={busy || (!appleSpeechLocale && !model)}
                 onClick={() => {
                   if (hasTranscript) setConfirmReplace(true);
                   else startTranscription();
@@ -676,6 +677,7 @@ const RecordingTabControl: React.FC<{
         autoStopSecs: loadAutoStopSecs(),
         systemAudio: true,
         live: db.transcriptionMode === "realtime",
+        appleSpeechLocale: db.appleSpeechLocale,
       });
       setElapsed(0);
       setMicMuted(false);
@@ -686,7 +688,7 @@ const RecordingTabControl: React.FC<{
     } finally {
       notifyRecordingChanged();
     }
-  }, [noteId]);
+  }, [noteId, db.transcriptionMode, db.appleSpeechLocale]);
 
   // ⌘⇧R inicia a gravação de onde o usuário estiver (só inicia — parar por
   // atalho poderia encerrar uma reunião sem querer, e gravação não retoma).
@@ -929,6 +931,7 @@ const MeetingRecorder: React.FC<{ noteId: string }> = ({ noteId }) => {
         autoStopSecs,
         systemAudio: true,
         live: db.transcriptionMode === "realtime",
+        appleSpeechLocale: db.appleSpeechLocale,
       });
       setElapsed(0);
       setLevel(0);
@@ -1254,13 +1257,14 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   initialQuery,
   propertiesPanel,
 }) => {
-  const { db, setCurrentView, setSelectedEntityId, liveTranscribingNoteId, saveVoiceProfile } = useApp();
+  const { db, setCurrentView, setSelectedEntityId, liveTranscribingNoteId, livePreview, liveError, saveVoiceProfile } = useApp();
   const isReadyRef = useRef(false);
   const transcriptRef = useRef<HTMLTextAreaElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const [processingAudio, setProcessingAudio] = useState(false);
   // Esta nota está sendo transcrita ao vivo agora?
   const liveActive = !!noteId && liveTranscribingNoteId === noteId;
+  const appleLive = liveActive && livePreview !== null;
   const summariesEnabled =
     !!summaries && !!templates && !!settings && !!onAddSummary && !!onUpdateSummary && !!onDeleteSummary;
   const transcriptEnabled = !!onTranscriptChange;
@@ -1285,16 +1289,6 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
     else if (initialTab === "content") setTab("content");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialTab]);
-
-  // Transcrição ao vivo: reflete no textarea o transcript que cresce no banco,
-  // sem atropelar uma edição manual (só sincroniza se o campo não está focado).
-  useEffect(() => {
-    if (!liveActive) return;
-    if (document.activeElement !== transcriptRef.current) {
-      setLocalTranscript(transcript || "");
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [transcript, liveActive]);
 
   // "Latch" do termo da busca p/ revelar na transcrição: capturado durante o
   // render (antes do pai limpar o estado global) e preservado até a aba montar.
@@ -1337,11 +1331,13 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   // uma textarea controlada pelo db "engoliria" teclas até o flush. O
   // componente remonta por nota (key={note.id}), então iniciar do prop basta.
   const [localTranscript, setLocalTranscript] = useState(transcript || "");
+  const wasAppleLive = useRef(false);
   useEffect(() => {
-    if (document.activeElement !== transcriptRef.current) setLocalTranscript(transcript || "");
-    // Identity results are persisted globally even when the panel was unmounted.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [diarization]);
+    if (appleLive || wasAppleLive.current || document.activeElement !== transcriptRef.current) {
+      setLocalTranscript(transcript || "");
+    }
+    wasAppleLive.current = appleLive;
+  }, [diarization, transcript, appleLive]);
 
   // memoiza derivações pesadas
   const headings = useMemo(() => extractHeadings(value), [value]);
@@ -1674,11 +1670,14 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
             </div>
           </div>
           {noteId && <MeetingRecorder noteId={noteId} />}
+          {liveError && liveError.noteId === noteId && (
+            <p role="alert">A transcrição ao vivo foi interrompida. {liveError.message} Você pode transcrever o áudio após a gravação.</p>
+          )}
           {noteId && onAudioImported && (
             <ImportAudioControl hasAudio={!!audioFile} onImported={onAudioImported} />
           )}
           {audioFile && <TranscriptAudioPlayer filename={audioFile} audioRef={audioRef} />}
-          {noteId && audioFile && (
+          {noteId && audioFile && !liveActive && (
             <TranscribeControl
               noteId={noteId}
               audioFile={audioFile}
@@ -1687,7 +1686,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
               onBeforeProcess={onBeforeAudioProcess}
             />
           )}
-          {noteId && audioFile && onDiarizationChange && (
+          {noteId && audioFile && !liveActive && onDiarizationChange && (
             <DiarizationControl
               key={audioFile}
               noteId={noteId}
@@ -1704,9 +1703,16 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
               onBeforeProcess={onBeforeAudioProcess}
             />
           )}
+          {appleLive && Object.values(livePreview).some(Boolean) && (
+            <div style={{ color: "var(--color-text-muted)", whiteSpace: "pre-wrap", padding: "8px 0" }}>
+              <strong>Fala em andamento</strong>
+              {Object.values(livePreview).filter(Boolean).map(line => <div key={line}>{line}</div>)}
+            </div>
+          )}
           <textarea
             ref={transcriptRef}
-            value={localTranscript}
+            readOnly={appleLive}
+            value={appleLive ? transcript || "" : localTranscript}
             disabled={processingAudio}
             onChange={(e) => {
               setLocalTranscript(e.target.value);

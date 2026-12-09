@@ -19,7 +19,7 @@ import {
   buildCustomSummaryPrompt,
   noteToPlainText,
 } from "../lib/ollama";
-import { generateSummary, activeModel, aiProvider, activeAiLabel, PROVIDER_LABELS } from "../lib/ai";
+import { generateDocumentSummary, summaryIdentity, summaryLabel, PROVIDER_LABELS } from "../lib/ai";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 interface SummariesPanelProps {
@@ -88,23 +88,21 @@ export const SummariesPanel: React.FC<SummariesPanelProps> = ({
       if (!plain.trim() && !(transcript || "").trim()) {
         throw new Error("A nota não tem conteúdo nem transcrição para resumir.");
       }
-      const prompt = buildPrompt(
+      const content = await generateDocumentSummary(settings, [plain, transcript || ""], ([notes, speech]) => buildPrompt(
         tpl,
         noteTitle,
-        plain,
+        notes,
         settings.language || "pt-BR",
-        transcript,
+        speech,
         settings.prompts?.summary,
-      );
-      const content = await generateSummary(settings, prompt);
+      ));
       const summary: Summary = {
         id: `sum-${Date.now()}`,
         templateId: tpl.id,
         templateName: tpl.name,
         content,
         generatedAt: new Date().toISOString(),
-        model: activeModel(settings),
-        provider: aiProvider(settings),
+        ...summaryIdentity(settings),
       };
       await onAddSummary(summary);
     } catch (e: any) {
@@ -124,22 +122,20 @@ export const SummariesPanel: React.FC<SummariesPanelProps> = ({
       if (!plain.trim() && !(transcript || "").trim()) {
         throw new Error("A nota não tem conteúdo nem transcrição para resumir.");
       }
-      const prompt = buildCustomSummaryPrompt(
+      const content = await generateDocumentSummary(settings, [plain, transcript || ""], ([notes, speech]) => buildCustomSummaryPrompt(
         noteTitle,
-        plain,
+        notes,
         settings.language || "pt-BR",
-        transcript,
+        speech,
         instructions,
-      );
-      const content = await generateSummary(settings, prompt);
+      ));
       const summary: Summary = {
         id: `sum-${Date.now()}`,
         templateId: null,
         templateName: "Prompt personalizado",
         content,
         generatedAt: new Date().toISOString(),
-        model: activeModel(settings),
-        provider: aiProvider(settings),
+        ...summaryIdentity(settings),
       };
       await onAddSummary(summary);
       setCustomOpen(false);
@@ -179,7 +175,7 @@ export const SummariesPanel: React.FC<SummariesPanelProps> = ({
             {summaries.length} sumário(s) salvo(s) para esta nota.
           </p>
           <p style={{ margin: "2px 0 0 0", fontSize: "11px", color: "var(--color-text-muted)", display: "flex", alignItems: "center", gap: "4px" }}>
-            <Sparkles size={11} /> Gerando com: <strong>{activeAiLabel(settings)}</strong>
+            <Sparkles size={11} /> Gerando com: <strong>{summaryLabel(settings)}</strong>
           </p>
         </div>
 

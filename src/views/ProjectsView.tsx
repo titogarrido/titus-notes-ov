@@ -30,7 +30,7 @@ import { TagChips } from "../components/TagChips";
 import { ParticipantsField } from "../components/ParticipantsField";
 import { MentionTitleInput } from "../components/MentionTitleInput";
 import { noteToPlainText } from "../lib/ollama";
-import { generateSummary, activeModel, aiProvider, activeAiLabel, PROVIDER_LABELS } from "../lib/ai";
+import { generateDocumentSummary, summaryIdentity, summaryLabel, PROVIDER_LABELS } from "../lib/ai";
 import { allTags } from "../lib/tags";
 import { toDateOnly } from "../lib/dates";
 import type { ProjectStatus, AIProjectSummary, Person } from "../types";
@@ -385,7 +385,8 @@ export const ProjectsView: React.FC = () => {
       ? sources.people.map((p) => `- ${p.name}${p.role ? ` — ${p.role}` : ""}`).join("\n")
       : "(nenhuma pessoa alocada)";
 
-    return `Você é um analista de projetos. Sua tarefa é gerar um RESUMO EXECUTIVO de um projeto, agregando as informações abaixo.
+    const fields = [noteToPlainText(project.description || "").trim(), peopleBlock, tasksBlock, summariesBlock, noteBodiesBlock];
+    const render = ([description, people, tasks, summaries, notes]: string[]) => `Você é um analista de projetos. Sua tarefa é gerar um RESUMO EXECUTIVO de um projeto, agregando as informações abaixo.
 
 Idioma da resposta: ${lang}.
 Formate em Markdown, usando cabeçalhos "##" para cada seção e bullet points ("- ") quando fizer sentido.
@@ -399,22 +400,22 @@ Status declarado: ${project.status || "—"}
 
 Anotações da Visão Geral do projeto (descrição livre escrita pelo usuário no editor):
 """
-${noteToPlainText(project.description || "").trim() || "(sem anotações na Visão Geral)"}
+${description || "(sem anotações na Visão Geral)"}
 """
 
 Pessoas envolvidas:
-${peopleBlock}
+${people}
 
 Tarefas do projeto (formato GitHub-style, [x] = concluída):
-${tasksBlock}
+${tasks}
 
 Sumários das notas de reunião associadas (${sources.summaryBlocks.length} no total):
 
-${summariesBlock}
+${summaries}
 
 Conteúdo bruto das anotações/notas de reunião (${sources.noteBodies.length} no total — use para preencher lacunas dos sumários e extrair detalhes específicos):
 
-${noteBodiesBlock}
+${notes}
 
 Gere o resumo agora seguindo EXATAMENTE estas seções, nesta ordem (use os mesmos títulos):
 
@@ -433,6 +434,7 @@ Parágrafo curto (2-4 frases) descrevendo onde o projeto está agora: o que est�
 Bullets curtos com os próximos passos claros (de preferência acionáveis e atribuídos a alguém quando a fonte indicar). Inclua tarefas abertas relevantes.
 
 Se alguma seção não tiver evidências suficientes, escreva "Sem evidências suficientes nas fontes." em vez de inventar. Responda somente em Markdown, sem comentários adicionais.`;
+    return { fields, render };
   };
 
   const handleGenerateProjectSummary = async () => {
@@ -511,12 +513,11 @@ Se alguma seção não tiver evidências suficientes, escreva "Sem evidências s
         tasks: tasksForProject,
         people: peopleForProject,
       });
-      const content = await generateSummary(settings, prompt);
+      const content = await generateDocumentSummary(settings, prompt.fields, prompt.render);
       const aiSummary: AIProjectSummary = {
         content,
         generatedAt: new Date().toISOString(),
-        model: activeModel(settings),
-        provider: aiProvider(settings),
+        ...summaryIdentity(settings),
         sourceNoteCount: notesForProject.length,
         sourceSummaryCount: summaryBlocks.length,
         sourceTaskCount: tasksForProject.length,
@@ -525,7 +526,7 @@ Se alguma seção não tiver evidências suficientes, escreva "Sem evidências s
       await updateProject({ ...selectedProject, aiSummary });
     } catch (err: any) {
       console.error("Erro gerando resumo do projeto:", err);
-      setProjectSummaryError(err?.message || "Falha ao gerar resumo pela IA.");
+      setProjectSummaryError(err?.message || String(err));
     } finally {
       setGeneratingProjectSummary(false);
     }
@@ -1218,7 +1219,7 @@ Se alguma seção não tiver evidências suficientes, escreva "Sem evidências s
                     <span>Resumo IA do projeto</span>
                     {db.settings && (
                       <span style={{ fontSize: 11, fontWeight: 500, color: "var(--color-text-muted)" }}>
-                        · {activeAiLabel(db.settings)}
+                        · {summaryLabel(db.settings)}
                       </span>
                     )}
                     {selectedProject.aiSummary && (

@@ -68,7 +68,7 @@ export interface AIProjectSummary {
   generatedAt: string;
   model: string;
   /** Provedor usado na geração (ausente em sumários antigos = Ollama). */
-  provider?: AiProvider;
+  provider?: AiProvider | "apple";
   sourceNoteCount: number;
   sourceSummaryCount: number;
   sourceTaskCount: number;
@@ -83,7 +83,7 @@ export interface Summary {
   generatedAt: string;
   model: string;
   /** Provedor usado na geração (ausente em sumários antigos = Ollama). */
-  provider?: AiProvider;
+  provider?: AiProvider | "apple";
   /** Definido quando o usuário editou manualmente o conteúdo gerado pela IA */
   editedAt?: string;
 }
@@ -176,6 +176,7 @@ export type AiProvider = "ollama" | "openai" | "codex";
 export interface AiSettings {
   /** Provedor de IA ativo. Ausente = "ollama" (compatibilidade com bancos antigos). */
   provider?: AiProvider;
+  appleSummaries?: boolean;
   /** Idioma das gerações (sumários, itens de ação, chat). */
   language: string;
 
@@ -286,6 +287,8 @@ export interface Database {
   profile?: UserProfile;
   /** "batch" (padrão): transcreve após a gravação. "realtime": ao vivo durante a reunião. */
   transcriptionMode?: TranscriptionMode;
+  /** Ausente = Parakeet. Quando definido, usa Apple Speech neste idioma. */
+  appleSpeechLocale?: string;
   s3Schedule?: S3Schedule;
   s3LastBackupAt?: string;
   s3Retention?: number;
