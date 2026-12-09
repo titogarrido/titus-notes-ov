@@ -68,7 +68,7 @@ export interface AIProjectSummary {
   generatedAt: string;
   model: string;
   /** Provedor usado na geração (ausente em sumários antigos = Ollama). */
-  provider?: AiProvider | "apple";
+  provider?: AiProvider;
   sourceNoteCount: number;
   sourceSummaryCount: number;
   sourceTaskCount: number;
@@ -83,7 +83,7 @@ export interface Summary {
   generatedAt: string;
   model: string;
   /** Provedor usado na geração (ausente em sumários antigos = Ollama). */
-  provider?: AiProvider | "apple";
+  provider?: AiProvider;
   /** Definido quando o usuário editou manualmente o conteúdo gerado pela IA */
   editedAt?: string;
 }
@@ -171,11 +171,12 @@ export interface Diarization {
   identityWarning?: string | null;
 }
 
-export type AiProvider = "ollama" | "openai" | "codex";
+export type AiProvider = "ollama" | "openai" | "codex" | "apple";
 
 export interface AiSettings {
   /** Provedor de IA ativo. Ausente = "ollama" (compatibilidade com bancos antigos). */
   provider?: AiProvider;
+  /** Legado. true seleciona Apple até salvar a escolha no seletor de provedores. */
   appleSummaries?: boolean;
   /** Idioma das gerações (sumários, itens de ação, chat). */
   language: string;

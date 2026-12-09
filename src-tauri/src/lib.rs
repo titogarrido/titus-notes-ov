@@ -35,6 +35,8 @@ pub struct Person {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct AIPersonProfile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
     pub content: String,
     pub generated_at: String,
     pub model: String,
@@ -1518,6 +1520,7 @@ pub fn run() {
             recorder::recording_status,
             recorder::set_microphone_muted,
             apple::apple_service,
+            apple::apple_cancel,
             transcriber::transcription_model_status,
             transcriber::download_transcription_model,
             transcriber::cancel_transcription_model_download,
@@ -1610,6 +1613,16 @@ mod tests {
             serde_json::to_value(reopened.settings).unwrap(),
             input["settings"]
         );
+    }
+
+    #[test]
+    fn apple_provider_survives_save_and_reload() {
+        let mut db = get_initial_database();
+        db.settings.provider = Some("apple".into());
+        let bytes = serde_json::to_vec(&db).unwrap();
+        let reopened: Database = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(reopened.settings.provider.as_deref(), Some("apple"));
+        assert_eq!(reopened.settings.apple_summaries, None);
     }
 
     #[test]

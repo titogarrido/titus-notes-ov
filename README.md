@@ -30,15 +30,17 @@ No macOS 26 ou posterior, você pode usar os dois recursos de forma independente
    Durante a gravação, a fala em andamento pode mudar. Só os trechos confirmados são
    salvos, em ordem de tempo. Com áudio do sistema, os canais recebem os rótulos
    **Você** e **Outros**. A identificação individual de vozes ainda requer Parakeet e Nemotron.
-2. Em **Configurações → Configuração de AIs → Sumários de notas e projetos**, escolha
+2. Em **Configurações → Configuração de AIs**, escolha
    **Apple Intelligence** e clique em **Salvar**. Ative o Apple Intelligence nos Ajustes
-   do Sistema em um Mac compatível. O Titus usa o modelo local e os templates da nota.
+   do Sistema em um Mac compatível. O Titus usa o modelo local para sumários, chat, itens de ação e perfis. Os templates da nota continuam disponíveis.
    Para fontes longas, resume trechos e consolida o resultado. Confira nomes e prazos.
-   Chat, perfis e itens de ação continuam usando o provedor padrão.
+   No chat e nas outras gerações, conteúdos acima do limite de contexto retornam uma mensagem
+   para reduzir o conteúdo ou escolher outro provedor.
 
 O macOS gerencia os downloads dos modelos. O processamento Apple dessas duas etapas
 fica no Mac. Se um recurso estiver indisponível, o Titus informa o erro e você pode
-selecionar outro provedor. As instalações existentes mantêm suas escolhas.
+selecionar outro provedor. Se a opção antiga de sumários Apple estava ativa, ela passa
+a selecionar Apple Intelligence como provedor geral. Você pode alterar essa escolha nas configurações.
 
 ## ✨ Funcionalidades
 
@@ -78,7 +80,7 @@ selecionar outro provedor. As instalações existentes mantêm suas escolhas.
   "deixa comigo" dito por você vira tarefa sua com certeza. Filtro **"Somente meus"** no painel
 - Chat contextual sobre uma nota ou um projeto
 - Perfis de pessoas gerados por IA
-- Provedor padrão configurável entre Ollama, OpenAI e Codex. Apple Intelligence é opcional para sumários.
+- Provedor configurável entre Ollama, OpenAI, Codex e Apple Intelligence.
 
 ### 👥 Pessoas e organograma
 - Cadastro de perfis com avatar, cargo, departamento, empresa e contato

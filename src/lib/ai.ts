@@ -1,7 +1,7 @@
 // Camada agnóstica de provedor: despacha geração/chat/itens de ação/teste para
-// Ollama, OpenAI ou Codex conforme `settings.provider`. Os pontos de uso do app
+// Ollama, OpenAI, Codex ou Apple Intelligence conforme `settings.provider`. Os pontos de uso do app
 // importam daqui em vez de falar diretamente com um provedor específico.
-import { invoke } from "@tauri-apps/api/core";
+import { appleRequest, generateWithApple, chatWithApple } from "./apple";
 import { localSummary } from "./appleSummary";
 import { OllamaSettings, AiProvider } from "../types";
 import {
@@ -18,11 +18,11 @@ import type { ChatMessage, GenerateOptions } from "./aiCore";
 export type { ChatMessage, GenerateOptions } from "./aiCore";
 
 export function aiProvider(settings: OllamaSettings): AiProvider {
-  return settings.provider ?? "ollama";
+  return settings.appleSummaries ? "apple" : settings.provider ?? "ollama";
 }
 
 /** Rótulos amigáveis dos provedores, para labels/mensagens. */
-export const PROVIDER_LABELS: Record<AiProvider | "apple", string> = {
+export const PROVIDER_LABELS: Record<AiProvider, string> = {
   apple: "Apple Intelligence",
   ollama: "Ollama",
   openai: "OpenAI",
@@ -32,6 +32,8 @@ export const PROVIDER_LABELS: Record<AiProvider | "apple", string> = {
 /** Modelo efetivo do provedor ativo (espelha os defaults de cada transporte). */
 export function activeModel(settings: OllamaSettings): string {
   switch (aiProvider(settings)) {
+    case "apple":
+      return "Modelo local";
     case "openai":
       return settings.openaiModel?.trim() || "gpt-4o-mini";
     case "codex":
@@ -47,21 +49,19 @@ export function activeAiLabel(settings: OllamaSettings): string {
 }
 
 export function summaryIdentity(settings: OllamaSettings) {
-  return settings.appleSummaries
-    ? { provider: "apple" as const, model: "Modelo local" }
-    : { provider: aiProvider(settings), model: activeModel(settings) };
+  return { provider: aiProvider(settings), model: activeModel(settings) };
 }
 
 export function summaryLabel(settings: OllamaSettings) {
-  return settings.appleSummaries ? "Apple Intelligence · local" : activeAiLabel(settings);
+  return activeAiLabel(settings);
 }
 
 export function generateDocumentSummary(
   settings: OllamaSettings, fields: string[], render: (fields: string[]) => string,
 ): Promise<string> {
-  if (!settings.appleSummaries) return generateSummary(settings, render(fields));
+  if (aiProvider(settings) !== "apple") return generateSummary(settings, render(fields));
   return localSummary(fields, render, (prompt, compress) =>
-    invoke("apple_service", { operation: compress ? "compress" : "summary", locale: settings.language || "pt-BR", prompt }));
+    appleRequest(settings, compress ? "compress" : "summary", prompt));
 }
 
 export function generateSummary(
@@ -70,6 +70,8 @@ export function generateSummary(
   opts: GenerateOptions = {},
 ): Promise<string> {
   switch (aiProvider(settings)) {
+    case "apple":
+      return generateWithApple(settings, prompt, opts);
     case "openai":
       return generateWithOpenAI(settings, prompt, opts);
     case "codex":
@@ -85,6 +87,8 @@ export function chat(
   opts: GenerateOptions = {},
 ): Promise<string> {
   switch (aiProvider(settings)) {
+    case "apple":
+      return chatWithApple(settings, messages, opts);
     case "openai":
       return chatWithOpenAI(settings, messages, opts);
     case "codex":
@@ -109,6 +113,8 @@ export async function extractActionItems(
  */
 export function pingProvider(settings: OllamaSettings): Promise<string[]> {
   switch (aiProvider(settings)) {
+    case "apple":
+      return appleRequest(settings, "model", "").then(() => ["Modelo local"]);
     case "openai":
       return pingOpenAI(settings);
     case "codex":

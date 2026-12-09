@@ -1,12 +1,17 @@
 use crate::transcriber::LiveMsg;
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     fs,
     hash::{Hash, Hasher},
     io::{BufRead, BufReader, Write},
     os::unix::fs::PermissionsExt,
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Receiver, RecvTimeoutError},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock,
+    },
     thread,
     time::Duration,
 };
@@ -43,36 +48,101 @@ fn response(bytes: &[u8]) -> Result<Value, String> {
     Ok(value)
 }
 
+static REQUESTS: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
+
+#[tauri::command]
+pub fn apple_cancel(request_id: String) -> Result<(), String> {
+    let requests = REQUESTS
+        .get_or_init(Default::default)
+        .lock()
+        .map_err(|e| e.to_string())?;
+    if let Some(cancel) = requests.get(&request_id) {
+        cancel.store(true, Ordering::SeqCst);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn apple_service(
     app: AppHandle,
     operation: String,
     locale: String,
     prompt: Option<String>,
+    request_id: Option<String>,
 ) -> Result<Value, String> {
     if !matches!(
         operation.as_str(),
-        "model" | "summary" | "compress" | "speech" | "install"
+        "model" | "summary" | "compress" | "chat" | "speech" | "install"
     ) {
         return Err("Operação inválida.".into());
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    let id = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut requests = REQUESTS
+            .get_or_init(Default::default)
+            .lock()
+            .map_err(|e| e.to_string())?;
+        if requests.contains_key(&id) {
+            return Err("Solicitação já em andamento.".into());
+        }
+        requests.insert(id.clone(), cancel.clone());
+    }
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        use std::io::Read;
         let mut child = command(&app, &operation, &locale)?
             .spawn()
             .map_err(|e| e.to_string())?;
-        // The helper may reject the locale before reading a long prompt. Preserve its error.
-        let write = child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(prompt.as_deref().unwrap_or_default().as_bytes());
-        let output = child.wait_with_output().map_err(|e| e.to_string())?;
-        let result = response(&output.stdout)?;
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let writer = thread::spawn(move || {
+            stdin.write_all(prompt.as_deref().unwrap_or_default().as_bytes())
+        });
+        let reader = thread::spawn(move || {
+            let mut data = vec![];
+            stdout.read_to_end(&mut data).map(|_| data)
+        });
+        let started = std::time::Instant::now();
+        let mut stopped = false;
+        let status = loop {
+            if cancel.load(Ordering::SeqCst)
+                || started.elapsed()
+                    > Duration::from_secs(if operation == "install" { 1800 } else { 300 })
+            {
+                stopped = true;
+                let _ = child.kill();
+                break child.wait();
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => break Ok(status),
+                Ok(None) => thread::sleep(Duration::from_millis(50)),
+                Err(error) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break Err(error);
+                }
+            }
+        };
+        let write = writer.join().map_err(|_| "Falha ao enviar solicitação.")?;
+        let output = reader
+            .join()
+            .map_err(|_| "Falha ao ler resposta.")?
+            .map_err(|e| e.to_string())?;
+        if stopped {
+            return Err("Solicitação cancelada ou tempo limite atingido.".into());
+        }
+        status.map_err(|e| e.to_string())?;
+        let response = response(&output)?;
         write.map_err(|e| e.to_string())?;
-        Ok(result)
+        Ok(response)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    if let Ok(mut requests) = REQUESTS.get_or_init(Default::default).lock() {
+        requests.remove(&id);
+    }
+    result
 }
 
 #[derive(serde::Deserialize)]

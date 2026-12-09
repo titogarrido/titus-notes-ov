@@ -16,6 +16,8 @@ private struct Failure: LocalizedError {
     init(_ message: String) { errorDescription = message }
 }
 
+private struct Message: Decodable { let role: String; let content: String }
+
 @main
 struct AppleServices {
     static func main() async {
@@ -32,7 +34,7 @@ struct AppleServices {
 
     @available(macOS 26, *)
     static func run(_ command: String, _ locale: Locale) async throws {
-        if ["model", "summary", "compress"].contains(command) {
+        if ["model", "summary", "compress", "chat"].contains(command) {
             let model = SystemLanguageModel.default
             switch model.availability {
             case .available: break
@@ -46,13 +48,35 @@ struct AppleServices {
             }
             guard model.supportsLocale(locale) else { throw Failure("Idioma indisponível no Apple Intelligence.") }
             if command == "model" { return try send(["ready": true]) }
-            let prompt = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+            var prompt = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
             do {
-                let session = LanguageModelSession(model: model)
+                let session: LanguageModelSession
+                if command == "chat" {
+                    let messages = try JSONDecoder().decode([Message].self, from: Data(prompt.utf8))
+                    guard let last = messages.last, last.role == "user" else { throw Failure("O chat precisa terminar com uma pergunta.") }
+                    var entries: [Transcript.Entry] = []
+                    let instructions = messages.filter { $0.role == "system" }.map { $0.content }.joined(separator: "\n\n")
+                    if !instructions.isEmpty {
+                        entries.append(.instructions(.init(segments: [.text(.init(content: instructions))], toolDefinitions: [])))
+                    }
+                    for message in messages.dropLast() {
+                        let segments: [Transcript.Segment] = [.text(.init(content: message.content))]
+                        switch message.role {
+                        case "user": entries.append(.prompt(.init(segments: segments)))
+                        case "assistant": entries.append(.response(.init(assetIDs: [], segments: segments)))
+                        case "system": break
+                        default: throw Failure("Papel inválido no histórico do chat.")
+                        }
+                    }
+                    session = LanguageModelSession(model: model, transcript: Transcript(entries: entries))
+                    prompt = last.content
+                } else {
+                    session = LanguageModelSession(model: model)
+                }
                 let options = GenerationOptions(temperature: 0.1, maximumResponseTokens: command == "compress" ? 400 : nil)
                 let response = try await session.respond(to: prompt, options: options)
                 let text = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else { throw Failure("Apple Intelligence retornou um sumário vazio.") }
+                guard !text.isEmpty else { throw Failure("Apple Intelligence retornou uma resposta vazia.") }
                 try send(["text": text])
             } catch LanguageModelSession.GenerationError.exceededContextWindowSize {
                 try send(["overflow": true])

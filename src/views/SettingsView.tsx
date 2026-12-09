@@ -46,7 +46,7 @@ import {
   TranscriptionModelStatus,
 } from "../types";
 import { AppleModelStatus, SpeechSettings } from "../components/AppleSettings";
-import { pingProvider } from "../lib/ai";
+import { aiProvider, pingProvider } from "../lib/ai";
 import { DEFAULT_PROMPTS, PROMPT_META, PromptKind } from "../lib/prompts";
 import {
   codexLoginStart,
@@ -136,7 +136,7 @@ export const SettingsView: React.FC = () => {
   };
 
   // Form local controlado para os provedores de IA
-  const [provider, setProvider] = useState<AiProvider>(settings.provider ?? "ollama");
+  const [provider, setProvider] = useState<AiProvider>(aiProvider(settings));
   const [url, setUrl] = useState(settings.url);
   const [model, setModel] = useState(settings.model);
   const [openaiApiKey, setOpenaiApiKey] = useState(settings.openaiApiKey || "");
@@ -144,7 +144,6 @@ export const SettingsView: React.FC = () => {
   const [openaiBaseUrl, setOpenaiBaseUrl] = useState(settings.openaiBaseUrl || "");
   const [codexModel, setCodexModel] = useState(settings.codexModel || "");
   const [codexReasoningEffort, setCodexReasoningEffort] = useState(settings.codexReasoningEffort || "");
-  const [appleSummaries, setAppleSummaries] = useState(!!settings.appleSummaries);
   const [language, setLanguage] = useState(settings.language || "pt-BR");
   // Prompts: o textarea mostra o prompt efetivo (override salvo ou o padrão).
   const [promptSummary, setPromptSummary] = useState(settings.prompts?.summary || DEFAULT_PROMPTS.summary);
@@ -155,7 +154,7 @@ export const SettingsView: React.FC = () => {
   const [settingsSaveError, setSettingsSaveError] = useState<string | null>(null);
 
   useEffect(() => {
-    setProvider(settings.provider ?? "ollama");
+    setProvider(aiProvider(settings));
     setUrl(settings.url);
     setModel(settings.model);
     setOpenaiApiKey(settings.openaiApiKey || "");
@@ -163,7 +162,6 @@ export const SettingsView: React.FC = () => {
     setOpenaiBaseUrl(settings.openaiBaseUrl || "");
     setCodexModel(settings.codexModel || "");
     setCodexReasoningEffort(settings.codexReasoningEffort || "");
-    setAppleSummaries(!!settings.appleSummaries);
     setLanguage(settings.language || "pt-BR");
     setPromptSummary(settings.prompts?.summary || DEFAULT_PROMPTS.summary);
     setPromptActionItems(settings.prompts?.actionItems || DEFAULT_PROMPTS.actionItems);
@@ -257,7 +255,7 @@ export const SettingsView: React.FC = () => {
     codexModel: provider === "codex" ? selectedCodexModel : explicitCodexModel,
     codexReasoningEffort: (provider === "codex" ? selectedCodexEffort : codexReasoningEffort) || undefined,
     language,
-    appleSummaries,
+    appleSummaries: undefined,
     prompts: {
       // Só persiste quando difere do padrão; igual ao padrão = usa o embutido.
       summary: promptSummary.trim() && promptSummary !== DEFAULT_PROMPTS.summary ? promptSummary : undefined,
@@ -1153,7 +1151,7 @@ export const SettingsView: React.FC = () => {
             <span>Configuração de AIs</span>
           </h2>
           <p style={{ fontSize: "12px", color: "var(--color-text-muted)", marginTop: 0, marginBottom: "14px" }}>
-            Escolha o provedor padrão para chat, itens de ação, perfis e sumários. Você pode escolher outro modelo para os sumários abaixo.
+            Escolha o provedor padrão para chat, itens de ação, perfis e sumários.
           </p>
 
           {/* Seletor de provedor */}
@@ -1162,6 +1160,7 @@ export const SettingsView: React.FC = () => {
               { id: "ollama", label: "Ollama (local)" },
               { id: "openai", label: "OpenAI API" },
               { id: "codex", label: "Codex (ChatGPT)" },
+              { id: "apple", label: "Apple Intelligence" },
             ] as const).map((opt, i) => {
               const active = provider === opt.id;
               return (
@@ -1173,7 +1172,7 @@ export const SettingsView: React.FC = () => {
                   style={{
                     padding: "7px 14px",
                     border: "none",
-                    borderRight: i < 2 ? "1px solid var(--border-color)" : "none",
+                    borderRight: i < 3 ? "1px solid var(--border-color)" : "none",
                     background: active ? "var(--color-text-main)" : "var(--bg-card)",
                     color: active ? "#fff" : "var(--color-text-main)",
                     fontSize: 12,
@@ -1381,7 +1380,7 @@ export const SettingsView: React.FC = () => {
           )}
 
           {/* Datalist compartilhada com os modelos retornados pelo teste de conexão */}
-          {connStatus.kind === "ok" && connStatus.models.length > 0 && provider !== "codex" && (
+          {connStatus.kind === "ok" && connStatus.models.length > 0 && provider !== "codex" && provider !== "apple" && (
             <datalist id="ai-models">
               {connStatus.models.map((m) => (
                 <option key={m} value={m} />
@@ -1389,15 +1388,12 @@ export const SettingsView: React.FC = () => {
             </datalist>
           )}
 
-          <label className="settings-title" style={{ display: "grid", gap: 4, marginTop: 12, maxWidth: 360 }}>
-            Sumários de notas e projetos
-            <select className="form-select" value={appleSummaries ? "apple" : "default"}
-              onChange={e => setAppleSummaries(e.target.value === "apple")}>
-              <option value="default">Usar o provedor padrão</option>
-              <option value="apple">Apple Intelligence (local, macOS 26+)</option>
-            </select>
-          </label>
-          {appleSummaries && <AppleModelStatus language={language} />}
+          {provider === "apple" && <>
+            <p className="settings-desc">Usa o modelo local para sumários, chat, itens de ação e perfis.
+              Requer macOS 26 ou posterior e Apple Intelligence ativado, com o modelo instalado.
+              Sumários longos são processados por partes. Para chat e outras gerações, o limite de contexto do modelo se aplica.</p>
+            <AppleModelStatus language={language} />
+          </>}
 
           {/* Idioma das gerações (compartilhado) */}
           <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px", color: "var(--color-text-muted)", marginTop: "12px", maxWidth: 360 }}>
@@ -1419,7 +1415,7 @@ export const SettingsView: React.FC = () => {
             <button className="btn-primary" onClick={handleSaveSettings} disabled={settingsSaving}>
               {settingsSaving ? "Salvando…" : "Salvar"}
             </button>
-            {provider !== "codex" && (
+            {provider !== "codex" && provider !== "apple" && (
               <button className="btn-secondary" onClick={handleTestConnection}>
                 {connStatus.kind === "loading" ? "Testando..." : "Testar conexão"}
               </button>
@@ -1434,7 +1430,7 @@ export const SettingsView: React.FC = () => {
                 <AlertCircle size={14} /> Falha ao salvar. {settingsSaveError}
               </span>
             )}
-            {connStatus.kind === "ok" && provider !== "codex" && (
+            {connStatus.kind === "ok" && provider !== "codex" && provider !== "apple" && (
               <span style={{ fontSize: "12px", color: "#1f8e3d", display: "flex", alignItems: "center", gap: "4px" }}>
                 <CheckCircle2 size={14} /> Conectado · {connStatus.models.length} modelo(s)
               </span>
